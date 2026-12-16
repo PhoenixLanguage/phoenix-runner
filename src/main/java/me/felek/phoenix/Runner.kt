@@ -12,6 +12,7 @@ import me.felek.fenix.analyzer.Error
 import me.felek.fenix.analyzer.SemanticAnalyzer
 import me.felek.fenix.ast.ASTVisitor
 import me.felek.fenix.compiler.Compiler
+import me.felek.fenix.compiler.PhoenixCompiler
 import me.felek.fenix.listener.ErrorStrategy
 import me.felek.fenix.utils.OtherUtils
 import me.felek.fenix.utils.OtherUtils.formatError
@@ -43,62 +44,20 @@ class Compile : CliktCommand(
     }
 
     override fun run() {
-        val errors: MutableList<String?> = ArrayList<String?>()
-        val line: String = Files.readString(Paths.get(inputFile))
+        val code: String = Files.readString(Paths.get(inputFile))
+        val fileName: String = Paths.get(inputFile).fileName.toString().substringBeforeLast('.')
+        val result = PhoenixCompiler.compile(code, fileName, inputFile)
 
-        val lexer = PhoenixLexer(CharStreams.fromString(line))
-        lexer.removeErrorListeners()
-        lexer.addErrorListener(object : BaseErrorListener() {
-            override fun syntaxError(
-                recognizer: Recognizer<*, *>?,
-                offendingSymbol: Any?,
-                line: Int,
-                charPositionInLine: Int,
-                msg: String,
-                e: RecognitionException?
-            ) {
-                errors.add(formatError(0x000, line, charPositionInLine, msg))
-            }
-        })
-        val tokens = CommonTokenStream(lexer)
-        val parser = PhoenixParser(tokens)
-        parser.removeErrorListeners()
-        parser.addErrorListener(object : BaseErrorListener() {
-            override fun syntaxError(
-                recognizer: Recognizer<*, *>?,
-                offendingSymbol: Any?,
-                line: Int,
-                charPositionInLine: Int,
-                msg: String?,
-                e: RecognitionException?
-            ) {
-                errors.add(msg)
-            }
-        })
-        parser.setErrorHandler(ErrorStrategy())
-        val parsedCode = parser.program()
-        if (!errors.isEmpty()) {
-            errors.forEach(Consumer { x: String? -> System.err.println(x) })
-            return
-        }
-
-        val ast = ASTVisitor(Paths.get(inputFile).fileName.toString().substringBeforeLast('.'))
-        ast.visit(parsedCode)
-        val sema = SemanticAnalyzer()
-        sema.visit(ast.getResult())
-
-        if (!sema.getErrors().isEmpty()) {
-            for (error in sema.getErrors()) {
-                System.err.println(OtherUtils.formatOutError(error.code, error.message, error.line, error.column, line.split("\n")[error.line - 1], inputFile))
+        if (result.errors.isNotEmpty()) {
+            for (err in result.errors) {
+                System.err.println(err)
             }
             return
         }
 
-        val compiler = Compiler()
-        compiler.visit(sema.getResult())
-        for ((name, bytes) in compiler.getCompiledClasses()) {
-            val out = if (name.substringAfterLast('/') == Paths.get(inputFile).fileName.toString().substringBeforeLast('.')) {
-                outputFile ?: "$name.class"
+        for ([name, bytes] in result.classes) {
+            val out = if (outputFile != null && name.substringAfterLast('/') == fileName) {
+                outputFile!!
             } else {
                 "$name.class"
             }
